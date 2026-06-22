@@ -1,0 +1,16 @@
+(* Test executable basis: the geom2d library (which pulls in the vendored
+   sml-glm Vec2 type) plus the harness, helpers, and per-feature suites. *)
+$(SML_LIB)/basis/basis.mlb
+
+../src/geom2d.mlb
+
+harness.sml
+support.sml
+test_primitives.sml
+test_polygon.sml
+test_hull.sml
+test_delaunay.sml
+test_clip.sml
+test_render.sml
+entry.sml
+main.sml

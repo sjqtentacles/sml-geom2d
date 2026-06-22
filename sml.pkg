@@ -1,0 +1,5 @@
+package github.com/sjqtentacles/sml-geom2d
+
+require {
+  github.com/sjqtentacles/sml-glm
+}
