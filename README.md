@@ -1,5 +1,7 @@
 # sml-geom2d
 
+[![CI](https://github.com/sjqtentacles/sml-geom2d/actions/workflows/ci.yml/badge.svg)](https://github.com/sjqtentacles/sml-geom2d/actions/workflows/ci.yml)
+
 Constructive 2D computational geometry in pure Standard ML — the orientation
 (cross-product) primitive, segment intersection, signed polygon area and
 centroid, point-in-polygon, **Andrew's monotone-chain convex hull**, a
