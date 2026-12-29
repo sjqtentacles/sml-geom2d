@@ -48,6 +48,43 @@ struct
                  (pointInPolygon lshape (p (3.0, 0.5)) = Inside)
       val () = Harness.check "concave: missing corner Outside"
                  (pointInPolygon lshape (p (3.0, 3.0)) = Outside)
+
+      val () = Harness.section "area and centroid far from the origin"
+      fun at (ox, oy) = map (fn (x, y) => p (ox + x, oy + y))
+      val square = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+      val () = checkApprox "signedArea of a unit square at 1e8 = 1"
+                 (1.0, signedArea (at (1E8, 1E8) square))
+      val () = checkApprox "signedArea (CW) at 1e6 = -1"
+                 (~1.0, signedArea (rev (at (1E6, ~1E6) square)))
+      val () = checkPoint "centroid of a unit square at 1e8"
+                 ((100000000.5, 100000000.5), centroid (at (1E8, 1E8) square))
+      val () = checkPoint "centroid of a small triangle at 1e6"
+                 ((1000000.1, 1000000.1),
+                  centroid (at (1E6, 1E6) [(0.0, 0.0), (0.3, 0.0), (0.0, 0.3)]))
+
+      val () = Harness.section "centroid of small and of degenerate polygons"
+      val c = centroid [p (0.0, 0.0), p (5E~6, 0.0), p (1E~5, 0.0),
+                        p (1E~5, 1E~5), p (0.0, 1E~5)]
+      val () = Harness.check "1e-5 square with an extra edge vertex"
+                 (approxTol 1E~14 (5E~6, px c) andalso approxTol 1E~14 (5E~6, py c))
+      val () = checkPoint "collinear ring: vertex average"
+                 ((1.0, 3.0), centroid [p (0.0, 0.0), p (1.0, 3.0), p (2.0, 6.0)])
+      val () = checkPoint "single vertex" ((3.0, 4.0), centroid [p (3.0, 4.0)])
+
+      val () = Harness.section "point in polygon at several scales"
+      val () = List.app
+        (fn (name, s) =>
+           let val sq = map (fn (x, y) => p (x * s, y * s)) square
+               fun reg (x, y) = pointInPolygon sq (p (x * s, y * s))
+           in
+             Harness.check ("just inside an edge is Inside, scale " ^ name)
+               (reg (0.5, 0.001) = Inside);
+             Harness.check ("just outside an edge is Outside, scale " ^ name)
+               (reg (0.5, ~0.001) = Outside);
+             Harness.check ("edge point is OnBoundary, scale " ^ name)
+               (reg (1.0, 0.3) = OnBoundary)
+           end)
+        [("1e-6", 1E~6), ("1", 1.0), ("1e6", 1E6)]
     in
       ()
     end

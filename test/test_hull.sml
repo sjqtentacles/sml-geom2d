@@ -43,6 +43,30 @@ struct
                  (2, length (convexHull [p (0.0, 0.0), p (1.0, 1.0)]))
       val () = Harness.checkInt "duplicate points collapse"
                  (1, length (convexHull [p (1.0, 1.0), p (1.0, 1.0), p (1.0, 1.0)]))
+
+      val () = Harness.section "convex hull at several scales"
+      val () = List.app
+        (fn (name, s) =>
+           let
+             fun q (x, y) = p (x * s, y * s)
+             (* a unit square, then eight points along y = 0.3 x and an apex *)
+             val sq = convexHull (map q [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
+             val line = List.tabulate (8, fn i => (real i / 7.0, 0.3 * (real i / 7.0)))
+             val tri = convexHull (map q ((0.0, 2.0) :: line))
+           in
+             Harness.checkInt ("square keeps 4 vertices, scale " ^ name) (4, length sq);
+             Harness.checkInt ("collinear edge points dropped, scale " ^ name) (3, length tri)
+           end)
+        [("1e-6", 1E~6), ("1", 1.0), ("1e6", 1E6)]
+
+      val () = Harness.section "convex hull (non-finite input)"
+      fun raisesNonFinite f = (ignore (f ()); false) handle NonFinite => true | _ => false
+      val nan = 0.0 / 0.0
+      val inf = 1.0 / 0.0
+      val () = Harness.check "NaN raises NonFinite"
+                 (raisesNonFinite (fn () => convexHull [p (nan, 0.0), p (0.0, 0.0)]))
+      val () = Harness.check "infinity raises NonFinite"
+                 (raisesNonFinite (fn () => convexHull [p (0.0, inf), p (0.0, 0.0)]))
     in
       ()
     end

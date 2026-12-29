@@ -50,6 +50,37 @@ struct
       val () = Harness.checkBool "triangle-in-box clip non-empty" (true, length rt >= 3)
       val () = Harness.checkBool "clip area within box area"
                  (true, area rt <= 1.0 + eps andalso area rt > 0.0)
+
+      val () = Harness.section "clip line through a vertex"
+      val l1 = (p (1.0, 0.0), p (1.0, 1.0))      (* keeps x <= 1 *)
+      val () = checkPoints "vertex on the line appears once"
+                 ([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)],
+                  clipHalfPlane l1 [p (0.0, 0.0), p (2.0, 0.0), p (1.0, 1.0)])
+      val () = checkPoints "diagonal cut through two vertices"
+                 ([(0.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+                  clipHalfPlane (p (0.0, 0.0), p (1.0, 1.0)) unitSq)
+      val () = Harness.checkInt "touching along an edge from outside -> empty"
+                 (0, length (clipHalfPlane (p (0.0, 0.0), p (0.0, 1.0)) unitSq))
+      val () = Harness.checkInt "touching at a vertex from outside -> empty"
+                 (0, length (clipHalfPlane (p (0.0, 0.0), p (~1.0, 1.0))
+                               (map (fn (x, y) => p (x, y)) [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)])))
+      val () = checkPoints "touching along an edge from inside keeps all"
+                 ([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], clipHalfPlane l1 unitSq)
+      val () = Harness.checkInt "polygon clipped by itself keeps its vertices"
+                 (4, length (clipPolygon { subject = unitSq, clip = unitSq }))
+      val () = Harness.checkInt "repeated clip vertex is harmless"
+                 (4, length (clipPolygon { subject = unitSq, clip = inner @ [hd inner] }))
+      val tinySq = map (fn (x, y) => p (x, y))
+                     [(0.0, 0.0), (1E~6, 0.0), (1E~6, 1E~6), (0.0, 1E~6)]
+      val half = clipHalfPlane (p (5E~7, 0.0), p (5E~7, 1E~6)) tinySq
+      val () = Harness.check "1e-6 square is cut in half"
+                 (approxTol 1E~21 (5E~13, area half))
+      fun raisesNonFinite f = (ignore (f ()); false) handle NonFinite => true | _ => false
+      val bad = [p (0.0, 0.0), p (1.0, 0.0), p (0.0 / 0.0, 1.0)]
+      val () = Harness.check "NaN subject raises NonFinite"
+                 (raisesNonFinite (fn () => clipPolygon { subject = bad, clip = unitSq }))
+      val () = Harness.check "NaN clip raises NonFinite"
+                 (raisesNonFinite (fn () => clipPolygon { subject = unitSq, clip = bad }))
     in
       ()
     end
