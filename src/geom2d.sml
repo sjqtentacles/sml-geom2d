@@ -399,7 +399,7 @@ struct
 
   (* With no coordinate above 1, twice inCircleTol is less than this bound for
      corners within s of the query point. *)
-  fun clearOf s = 4.547473508864641E~13 * (s * s * s)     (* 2^-41 * s^3 *)
+  fun clearOf s = s * s * s / 2199023255552.0     (* 2^-41 * s^3; see roundoff *)
 
   (* Where d lies relative to the circumcircle of the counter-clockwise triangle
      (ai,bi,ci) under accessors P (floating point, scaled by unitScaled) and E
