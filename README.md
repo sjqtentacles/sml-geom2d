@@ -17,7 +17,7 @@ polygons), distinct from collision detection and response.
 
 ## Status
 
-- 156 assertions, green on MLton and Poly/ML.
+- 163 assertions, green on MLton and Poly/ML.
 - Basis-library + vendored `sml-glm` only; deterministic across compilers.
 - Vendors `sml-glm` (Layout B), so the repo builds standalone.
 
@@ -150,7 +150,8 @@ val renderHull : { points : point list, cols : int, rows : int } -> string
   gives `[]`.
 - **Tolerances**: a predicate treats its result as zero when it is within the
   rounding error of the coordinates it came from, so scaling the input does not
-  change the answer. `eps` (`1e-9`) is only the relative slack at the ends of
+  change the answer. A call too close to make in floating point is made in
+  exact integers, so it is the same on every compiler and processor. `eps` (`1e-9`) is only the relative slack at the ends of
   the segments in `segmentIntersection`. Combinatorial output (hull vertices,
   triangle indices, clipped vertices) is exact.
 - **`NonFinite`** is raised by the hull, Delaunay, clipping and rendering

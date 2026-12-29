@@ -57,7 +57,7 @@ struct
              Harness.checkInt ("square keeps 4 vertices, scale " ^ name) (4, length sq);
              Harness.checkInt ("collinear edge points dropped, scale " ^ name) (3, length tri)
            end)
-        [("1e-6", 1E~6), ("1", 1.0), ("1e6", 1E6)]
+        [("1e-200", 1E~200), ("1e-6", 1E~6), ("1", 1.0), ("1e6", 1E6), ("1e200", 1E200)]
 
       val () = Harness.section "convex hull (non-finite input)"
       fun raisesNonFinite f = (ignore (f ()); false) handle NonFinite => true | _ => false

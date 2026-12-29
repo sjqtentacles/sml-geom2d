@@ -21,13 +21,14 @@ struct
   val py = V.y
   fun xy p = (V.x p, V.y p)
 
+  fun finite (x, y) = Real.isFinite x andalso Real.isFinite y
+
   (* `xy` over a list, refusing NaN and infinite coordinates. *)
   fun finiteXys ps =
     let
       val ts = map xy ps
     in
-      if List.all (fn (x, y) => Real.isFinite x andalso Real.isFinite y) ts
-      then ts
+      if List.all finite ts then ts
       else raise NonFinite
     end
 
@@ -62,8 +63,13 @@ struct
   (* Coordinates are taken to be correct to one rounding, i.e. to a relative
      2^-53, so a difference of two of them is off by a few times 2^-53 * m,
      where m is the largest magnitude involved. Each predicate treats a result
-     as zero when it is no larger than what such errors can produce. *)
-  val roundoff = 1.1102230246251565E~16   (* 2^-53 *)
+     as zero when it is no larger than what such errors can produce.
+
+     Whether `a * b - c * d` is computed with one rounding or three depends on
+     the compiler and the processor (fused multiply-add), so a result close to
+     the tolerance is decided again in integers. That keeps every predicate the
+     same everywhere. *)
+  val roundoff = 1.0 / 9007199254740992.0   (* 2^-53; Poly/ML misreads the decimal *)
 
   fun maxAbs2 ((x, y), m) =
     Real.max (Real.abs x, Real.max (Real.abs y, m))
@@ -71,17 +77,57 @@ struct
   (* Slack for comparing two coordinates of magnitude up to m. *)
   fun coordTol m = 8.0 * roundoff * m
 
+  (* The points as exact integer pairs, all scaled by the same power of two. *)
+  fun exactPoints ps =
+    let
+      (* the product is an integer; TO_ZERO because Poly/ML 5.9.2 turns odd
+         ones above 2^52 into their even neighbour under TO_NEAREST *)
+      fun parts r =
+        let val {man, exp} = Real.toManExp r
+        in (Real.toLargeInt IEEEReal.TO_ZERO (man * 9007199254740992.0), exp) end
+      val ps = map (fn (x, y) => (parts x, parts y)) ps
+      fun lower ((m, e : int), lo) = if m = 0 orelse e >= lo then lo else e
+      val lo = foldl (fn ((x, y), lo) => lower (x, lower (y, lo))) 2000 ps
+      fun scale (m, e) =
+        if m = 0 then m else IntInf.<< (m, Word.fromInt (e - lo))
+    in map (fn (x, y) => (scale x, scale y)) ps end
+
+  (* crossT on exact points. *)
+  fun crossI ((ax, ay), (bx, by), (cx, cy)) : IntInf.int =
+    (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+
+  fun maxAbsI ((x, y), m) = IntInf.max (IntInf.abs x, IntInf.max (IntInf.abs y, m))
+
+  (* The sign of v, or 0 if it is within tol. A call too close to make in
+     floating point, or one where products overflow or underflow, is left to
+     `exact`. *)
+  fun signBeyond (v, tol, exact) =
+    if not (tol > 1E~280 andalso tol < 1E290) then exact ()
+    else if v > 2.0 * tol then 1
+    else if v < ~2.0 * tol then ~1
+    else if Real.abs v <= 0.25 * tol then 0
+    else exact ()
+
+  (* Sign of an exact v, or 0 if it is within 2^-50 * m, i.e. coordTol m. *)
+  fun signBeyondI (v, m) =
+    if IntInf.<< (IntInf.abs v, 0w50) > m then IntInf.sign v else 0
+
+  fun spread ((ax, ay), (bx, by), (cx, cy)) =
+    Real.abs (bx - ax) + Real.abs (cy - ay) + Real.abs (by - ay) + Real.abs (cx - ax)
+
   (* Sign of crossT: 1 counter-clockwise, ~1 clockwise, 0 collinear. *)
   fun turnSign (a, b, c) =
     let
-      val (ax, ay) = a and (bx, by) = b and (cx, cy) = c
       val m = maxAbs2 (a, maxAbs2 (b, maxAbs2 (c, 0.0)))
-      val spread =
-        Real.abs (bx - ax) + Real.abs (cy - ay)
-        + Real.abs (by - ay) + Real.abs (cx - ax)
-      val tol = coordTol m * spread
-      val v = crossT (a, b, c)
-    in if v > tol then 1 else if v < ~tol then ~1 else 0 end
+      fun exact () =
+        case if List.all finite [a, b, c] then exactPoints [a, b, c] else [] of
+          [a, b, c] =>
+            let
+              val m = maxAbsI (a, maxAbsI (b, maxAbsI (c, 0)))
+              fun dist ((px, py), (qx, qy)) = IntInf.abs (qx - px) + IntInf.abs (qy - py)
+            in signBeyondI (crossI (a, b, c), m * (dist (a, b) + dist (a, c))) end
+        | _ => 0
+    in signBeyond (crossT (a, b, c), coordTol m * spread (a, b, c), exact) end
 
   datatype turn = CounterClockwise | Clockwise | Collinear
 
@@ -283,17 +329,19 @@ struct
     | allButLast [_] = []
     | allButLast (x :: xs) = x :: allButLast xs
 
-  fun convexHull points =
+  fun hullOf ts =
     let
-      val sorted = dedup (msort lexLess (finiteXys points))
+      val sorted = dedup (msort lexLess ts)
     in
-      if length sorted <= 2 then map pt sorted
+      if length sorted <= 2 then sorted
       else
         let
           val lower = chain sorted
           val upper = chain (List.rev sorted)
-        in map pt (allButLast lower @ allButLast upper) end
+        in allButLast lower @ allButLast upper end
     end
+
+  fun convexHull points = map pt (hullOf (finiteXys points))
 
   (* ---- Delaunay triangulation: Bowyer-Watson --------------------------- *)
 
@@ -312,32 +360,73 @@ struct
     let val m = 2.0 * det2 (q, r) and lq = lift q and lr = lift r
     in (px * m + (lr * qy - lq * ry), py * m + (lq * rx - lr * qx)) end
 
+  (* The determinant and its tolerance (see inCircleSign) times 2^50, on exact
+     points. *)
+  fun inCircleI (a, b, c, d as (dx, dy)) =
+    let
+      fun rel (x, y) : IntInf.int * IntInf.int = (x - dx, y - dy)
+      val p = rel a and q = rel b and r = rel c
+      fun lift (x, y) = x * x + y * y : IntInf.int
+      fun term (p, (qx, qy), (rx, ry)) = lift p * (qx * ry - rx * qy)
+      fun magnitude (p, (qx, qy), (rx, ry)) =
+        lift p * (IntInf.abs (qx * ry) + IntInf.abs (rx * qy))
+      fun grad ((px, py), q as (qx, qy), r as (rx, ry)) =
+        let val m = 2 * (qx * ry - rx * qy) and lq = lift q and lr = lift r
+        in (px * m + (lr * qy - lq * ry), py * m + (lq * rx - lr * qx)) end
+      val rows = [(p, q, r), (q, r, p), (r, p, q)]
+      fun sum f = foldl (fn (row, acc) => acc + f row) 0 rows
+      val grads = map grad rows
+      val total = foldl (fn ((x, y), (sx, sy)) => (sx + x, sy + y)) (0, 0) grads
+      val slope = foldl (fn ((x, y), acc) => acc + IntInf.abs x + IntInf.abs y)
+                        0 (total :: grads)
+      val m = foldl maxAbsI 0 [a, b, c, d]
+    in (sum term, 2 * sum magnitude + m * slope) end
+
+  (* Tolerance for the determinant, for triangle corners and query point with
+     coordinates up to m: its own rounding error, plus the effect of an error in
+     each coordinate. *)
+  fun inCircleTol (p, q, r, m) =
+    let
+      val rows = [(p, q, r), (q, r, p), (r, p, q)]
+      val magnitude =
+        foldl (fn (row, acc) => acc + inCircleMagnitude row) 0.0 rows
+      val grads = map inCircleGrad rows
+      val (gx, gy) = foldl (fn ((x, y), (sx, sy)) => (sx + x, sy + y)) (0.0, 0.0) grads
+      (* moving d moves all three rows, hence the summed gradient *)
+      val slope = foldl (fn ((x, y), acc) => acc + (Real.abs x + Real.abs y))
+                        (Real.abs gx + Real.abs gy) grads
+    in 2.0 * coordTol magnitude + coordTol m * slope end
+
+  (* With no coordinate above 1, twice inCircleTol is less than this bound for
+     corners within s of the query point. *)
+  fun clearOf s = 4.547473508864641E~13 * (s * s * s)     (* 2^-41 * s^3 *)
+
   (* Where d lies relative to the circumcircle of the counter-clockwise triangle
-     (ai,bi,ci) under accessor P: 1 strictly inside, ~1 strictly outside, 0 if
-     rounding could account for the difference, either here or in the
-     coordinates themselves. *)
-  fun inCircleSign P (ai, bi, ci) di =
+     (ai,bi,ci) under accessors P (floating point, scaled by unitScaled) and E
+     (exact): 1 strictly inside, ~1 strictly outside, 0 if rounding could
+     account for the difference, either here or in the coordinates themselves. *)
+  fun inCircleSign (P, E) (ai, bi, ci) di =
     let
       val a = P ai and b = P bi and c = P ci and d = P di
       val (dx, dy) = d
       fun rel (x, y) = (x - dx, y - dy)
       val p = rel a and q = rel b and r = rel c
       (* cyclic order, so that every term has a plus sign *)
-      val rows = [(p, q, r), (q, r, p), (r, p, q)]
-      fun sum f = foldl (fn (row, acc) => acc + f row) 0.0 rows
-      val det = sum inCircleTerm
-      val grads = map inCircleGrad rows
-      val (gx, gy) = foldl (fn ((x, y), (sx, sy)) => (sx + x, sy + y)) (0.0, 0.0) grads
-      (* moving d moves all three rows, hence the summed gradient *)
-      val slope = foldl (fn ((x, y), acc) => acc + (Real.abs x + Real.abs y))
-                        (Real.abs gx + Real.abs gy) grads
-      val m = foldl maxAbs2 0.0 [a, b, c, d]
-      val tol = 2.0 * coordTol (sum inCircleMagnitude) + coordTol m * slope
-    in if det > tol then 1 else if det < ~tol then ~1 else 0 end
+      val det = foldl (fn (row, acc) => acc + inCircleTerm row) 0.0
+                      [(p, q, r), (q, r, p), (r, p, q)]
+    in
+      (* settles nearly every call *)
+      if Real.abs det > clearOf (maxAbs2 (p, maxAbs2 (q, maxAbs2 (r, 0.0))))
+      then (if det > 0.0 then 1 else ~1)
+      else
+        signBeyond
+          (det, inCircleTol (p, q, r, foldl maxAbs2 0.0 [a, b, c, d]),
+           fn () => signBeyondI (inCircleI (E ai, E bi, E ci, E di)))
+    end
 
   (* Scale by a power of two so that the largest coordinate is about 1: the
      in-circle determinant is of degree 4 and would underflow or overflow for
-     coordinates around 1e-80 or 1e80. *)
+     coordinates around 1e-80 or 1e80. No coordinate exceeds 1 afterwards. *)
   fun unitScaled ts =
     let
       val e = #exp (Real.toManExp (foldl maxAbs2 0.0 ts))
@@ -347,18 +436,34 @@ struct
              in Real.fromManExp {man = man, exp = exp - e} end
     in Vector.fromList (map (fn (x, y) => (scale x, scale y)) ts) end
 
-  (* The points as exact integer pairs, all scaled by the same power of two. *)
-  fun exactPoints pv =
+  (* Centre, relative to the first corner, of the circumcircle of a triangle
+     whose other corners are at v and w from there. *)
+  fun centre (v as (vx, vy), w as (wx, wy)) =
     let
-      fun parts r =
-        let val {man, exp} = Real.toManExp r
-        in (Real.toLargeInt IEEEReal.TO_NEAREST (man * 9007199254740992.0), exp) end
-      val ps = Vector.map (fn (x, y) => (parts x, parts y)) pv
-      fun lower ((m, e : int), lo) = if m = 0 orelse e >= lo then lo else e
-      val lo = Vector.foldl (fn ((x, y), lo) => lower (x, lower (y, lo))) 2000 ps
-      fun scale (m, e) =
-        if m = 0 then m else IntInf.<< (m, Word.fromInt (e - lo))
-    in Vector.map (fn (x, y) => (scale x, scale y)) ps end
+      val lv = lift v and lw = lift w
+      val d = 2.0 * det2 (v, w)
+    in (det2 ((lv, vy), (lw, wy)) / d, det2 ((vx, lv), (wx, lw)) / d) end
+
+  (* Neither too thin nor too small for `centre` to be off by more than 1e-8 of
+     the radius. *)
+  fun wellShaped (v, w) =
+    let val size = maxAbs2 (v, maxAbs2 (w, 0.0))
+    in size > 1E~60 andalso Real.abs (det2 (v, w)) > 1E~5 * size * size end
+
+  (* Centre and squared radius of a disc sure to hold the circumcircle of a
+     triangle with coordinates up to 1. *)
+  fun discAround (ux, uy) (x, y) =
+    let val r = Math.sqrt (lift (x, y)) * 1.000001 + 1E~15
+    in (ux + x, uy + y, r * r) end
+  fun discOf (u as (ux, uy), v, w) =
+    let
+      fun rel (x, y) = (x - ux, y - uy)
+      val v = rel v and w = rel w
+    in
+      if wellShaped (v, w) then discAround u (centre (v, w))
+      else (0.0, 0.0, Real.posInf)
+    end
+  fun beyond ((cx, cy, rr) : real * real * real, (x, y)) = lift (x - cx, y - cy) > rr
 
   fun sort3 (a, b, c) =
     let
@@ -390,16 +495,22 @@ struct
     let
       val pv = unitScaled (finiteXys points)
       val n = Vector.length pv
-      val ev = exactPoints pv
+      val ev = Vector.fromList (exactPoints (Vector.foldr (op ::) [] pv))
       fun P i = Vector.sub (pv, i)
       fun E i = Vector.sub (ev, i)
 
+      (* exact orientation; no coordinate exceeds 1, so 2^-50 * spread bounds
+         the rounding error *)
       fun turn (i, j, k) =
-        case turnSign (P i, P j, P k) of
-          0 =>
-            let val (ax, ay) = E i and (bx, by) = E j and (cx, cy) = E k
-            in IntInf.sign ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) end
-        | s => s
+        let
+          val a = P i and b = P j and c = P k
+          val v = crossT (a, b, c)
+          val tol = coordTol 1.0 * spread (a, b, c)
+        in
+          if v > tol then 1
+          else if v < ~tol then ~1
+          else IntInf.sign (crossI (E i, E j, E k))
+        end
 
       (* q in the bounding box of p and r; exact, for collinear points *)
       fun between ((px, py), (qx, qy), (rx, ry)) =
@@ -421,49 +532,52 @@ struct
       (* so thin that its circumcircle is mostly rounding error *)
       fun thin (u, v, w) =
         let
-          val (ux, uy) = P u and (vx, vy) = P v and (wx, wy) = P w
-          val size = Real.max (Real.abs (vx - ux) + Real.abs (vy - uy),
-                               Real.abs (wx - ux) + Real.abs (wy - uy))
-        in Real.abs (crossT (P u, P v, P w)) <= 1E~6 * size * size end
-
-      (* exact in-circle test for a counter-clockwise triangle *)
-      fun insideExact i (u, v, w) =
-        let
-          val (dx, dy) = E i
-          fun rel (x, y) : IntInf.int * IntInf.int = (x - dx, y - dy)
-          val (ax, ay) = rel (E u) and (bx, by) = rel (E v) and (cx, cy) = rel (E w)
+          fun dist ((px, py), (qx, qy)) = Real.abs (qx - px) + Real.abs (qy - py)
+          fun distI ((px, py), (qx, qy)) = IntInf.abs (qx - px) + IntInf.abs (qy - py)
+          val size = Real.max (dist (P u, P v), dist (P u, P w))
+          val area2 = Real.abs (crossT (P u, P v, P w))
         in
-          (ax * ax + ay * ay) * (bx * cy - cx * by)
-          + (bx * bx + by * by) * (cx * ay - ax * cy)
-          + (cx * cx + cy * cy) * (ax * by - bx * ay) > 0
+          if area2 > 2E~6 * size * size then false
+          else
+            let val size = IntInf.max (distI (E u, E v), distI (E u, E w))
+            in IntInf.abs (crossI (E u, E v, E w)) * 1000000 <= size * size end
         end
 
+      (* exact in-circle test for a counter-clockwise triangle *)
+      fun insideExact i (u, v, w) = #1 (inCircleI (E u, E v, E w, E i)) > 0
+
       fun edgesOf (a, b, c) = [(a, b), (b, c), (c, a)]
-      fun hasEdge (u, v) t = List.exists (fn (x, y) => x = u andalso y = v) (edgesOf t)
+      fun hasEdge (u : int, v : int) (a, b, c) =
+        (a = u andalso b = v) orelse (b = u andalso c = v) orelse (c = u andalso a = v)
       fun unpaired tris (u, v) = not (List.exists (hasEdge (v, u)) tris)
 
       fun fan i (u, v) =
         if u = n then (v, i, n) else if v = n then (i, u, n) else (u, v, i)
 
+      fun withDisc (t as (u, v, w)) =
+        (t, if w = n then (0.0, 0.0, 0.0) else discOf (P u, P v, P w))
+
       (* Replace the triangles in conflict with point i by a fan around it. They
          are the ones it lies in, or the hull edges it lies beyond, and from
          there every neighbour whose circumcircle it is in. A neighbour is taken
          only if i sees its far edges from the inside, so the cavity stays
-         star-shaped and the fan never folds over. *)
+         star-shaped and the fan never folds over. The disc kept with each
+         triangle rules out most of them at the cost of one distance. *)
       fun addPoint (i, tris) =
         let
           fun sort ([], bad, near, good) = (bad, near, good)
-            | sort ((t as (_, _, w)) :: ts, bad, near, good) =
+            | sort ((td as (t as (_, _, w), disc)) :: ts, bad, near, good) =
                 if w = n then
                   if outside i t then sort (ts, t :: bad, near, good)
-                  else sort (ts, bad, near, t :: good)
+                  else sort (ts, bad, near, td :: good)
+                else if beyond (disc, P i) then sort (ts, bad, near, td :: good)
                 else
-                  let val s = inCircleSign P t i
+                  let val s = inCircleSign (P, E) t i
                   in
                     if s >= 0 andalso covers i t then sort (ts, t :: bad, near, good)
                     else if s = 1 orelse (s = 0 andalso thin t andalso insideExact i t)
-                    then sort (ts, bad, t :: near, good)
-                    else sort (ts, bad, near, t :: good)
+                    then sort (ts, bad, td :: near, good)
+                    else sort (ts, bad, near, td :: good)
                   end
           fun boundaryOf bad =
             List.filter (unpaired bad) (List.concat (map edgesOf bad))
@@ -476,13 +590,13 @@ struct
             let
               val boundary = boundaryOf bad
             in
-              case List.partition (fn t => List.exists (joins t) boundary) near of
+              case List.partition (fn (t, _) => List.exists (joins t) boundary) near of
                 ([], _) => (boundary, near)
-              | (t :: ts, rest) => grow (t :: bad, ts @ rest)
+              | ((t, _) :: ts, rest) => grow (t :: bad, ts @ rest)
             end
           val (bad, near, good) = sort (tris, [], [], [])
           val (boundary, left) = grow (bad, near)
-        in map (fan i) boundary @ left @ good end
+        in map (withDisc o fan i) boundary @ left @ good end
 
       fun isDup i =
         let fun loop k = k < i andalso (nearEq (P k, P i) orelse loop (k + 1))
@@ -491,22 +605,30 @@ struct
       fun build (seed as (a, b, c)) =
         let
           fun loop (i, tris) =
-            if i = n then tris
+            if i = n then map #1 tris
             else if i = a orelse i = b orelse i = c orelse isDup i
             then loop (i + 1, tris)
             else loop (i + 1, addPoint (i, tris))
-        in loop (0, [seed, (b, a, n), (c, b, n), (a, c, n)]) end
+        in loop (0, map withDisc [seed, (b, a, n), (c, b, n), (a, c, n)]) end
 
       (* Points meant to be collinear are seldom exactly so. Drop the flat
-         triangles this leaves along the hull. *)
+         triangles this leaves along the hull: those with one hull edge and the
+         third corner on it up to rounding. Their other two edges belong to
+         triangles that stay, so no point is lost. *)
       fun peel tris =
         let
-          fun outer t = flat t andalso List.exists (unpaired tris) (edgesOf t)
-        in
-          case List.partition outer tris of
-            ([], _) => tris
-          | (_, rest) => peel rest
-        end
+          fun onHullEdge all (t as (a, b, c)) =
+            case List.filter (unpaired all) (edgesOf t) of
+              [(u, v)] => between (P u, P (if a <> u andalso a <> v then a
+                                           else if b <> u andalso b <> v then b
+                                           else c), P v)
+            | _ => false
+          val (flats, solid) = List.partition flat tris
+          fun pass ([], kept, dropped) = if dropped then pass (kept, [], false) else kept @ solid
+            | pass (t :: ts, kept, dropped) =
+                if onHullEdge (ts @ kept @ solid) t then pass (ts, kept, true)
+                else pass (ts, t :: kept, dropped)
+        in pass (flats, [], false) end
 
       fun finish tris =
         msort cmp3 (map sort3 (peel (List.filter (fn (_, _, w) => w <> n) tris)))
@@ -514,7 +636,7 @@ struct
       fun firstFrom ok i =
         if i >= n then NONE else if ok i then SOME i else firstFrom ok (i + 1)
     in
-      if n < 3 orelse length (convexHull points) < 3 then []
+      if n < 3 orelse length (hullOf (Vector.foldr (op ::) [] pv)) < 3 then []
       else
         case firstFrom (fn i => not (nearEq (P 0, P i))) 1 of
           NONE => []
@@ -529,15 +651,17 @@ struct
     let
       val tris = delaunay points
       val pv = unitScaled (map xy points)
+      val ev = Vector.fromList (exactPoints (Vector.foldr (op ::) [] pv))
       fun P i = Vector.sub (pv, i)
+      fun E i = Vector.sub (ev, i)
       val n = Vector.length pv
       fun okTri (a, b, c) =
         let
-          val ccw = if crossT (P a, P b, P c) >= 0.0 then (a, b, c) else (a, c, b)
+          val ccw = if crossI (E a, E b, E c) >= 0 then (a, b, c) else (a, c, b)
           fun loop k =
             if k = n then true
             else if k = a orelse k = b orelse k = c then loop (k + 1)
-            else if inCircleSign P ccw k = 1 then false
+            else if inCircleSign (P, E) ccw k = 1 then false
             else loop (k + 1)
         in loop 0 end
     in List.all okTri tris end

@@ -123,6 +123,26 @@ struct
                  (0, length (delaunay [p (0.1, 0.3), p (0.2, 0.6), p (0.3, 0.9), p (0.7, 2.1)]))
       val () = Harness.check "duplicates keep the first index"
                  (delaunay (four @ four) = delaunay four)
+
+      val () = Harness.section "Delaunay (points at the tolerance)"
+      (* coordinates are n / 2^33, close to a line y = 2^20 *)
+      fun q (x, y) = p (Real.fromLargeInt x / 8589934592.0,
+                        Real.fromLargeInt y / 8589934592.0)
+      (* point 2 is a hull vertex off the line by a few roundings *)
+      val () = Harness.check "a point barely off the line is not dropped"
+                 (delaunay (map q
+                    [(8589940671342987, 8589934592000032), (8589939229350770, 8589934592000062),
+                     (8589937138968825, 8589934592000034), (8589940775088343, 8589934592000003),
+                     (8589937396727789, 8589934592000034), (8589943012504248, 8589934592000071),
+                     (8589939600500274, 8589934592000079)])
+                  = [(0, 3, 5), (0, 3, 6), (0, 5, 6), (1, 3, 4), (1, 3, 6), (2, 3, 4)])
+      val () = Harness.check "a borderline triangle is collinear on every compiler"
+                 (null (delaunay (map q
+                    [(8589942266351020, 8589934592000045), (8589934769082784, 8589934592000037),
+                     (8589939014771510, 8589934592000035)])))
+      val () = Harness.check "scale 2^600 gives the same triangles"
+                 (delaunay (placed (1.0, 0.0))
+                  = delaunay (placed (Real.fromManExp {man = 1.0, exp = 600}, 0.0)))
       val () = Harness.check "NaN raises NonFinite"
                  ((ignore (delaunay (p (0.0 / 0.0, 0.0) :: four)); false)
                   handle NonFinite => true | _ => false)
