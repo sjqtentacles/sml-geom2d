@@ -52,6 +52,29 @@ struct
                  (not (isSome (segmentIntersection ((p (0.0, 0.0), p (1.0, 0.0)), (p (0.0, 1.0), p (1.0, 1.0))))))
       val () = Harness.check "non-overlapping -> NONE"
                  (not (isSome (segmentIntersection ((p (0.0, 0.0), p (1.0, 0.0)), (p (2.0, 2.0), p (3.0, 3.0))))))
+
+      val () = Harness.section "predicates do not depend on scale"
+      val () = List.app
+        (fn (name, s) =>
+           let
+             fun q (x, y) = p (x * s, y * s)
+           in
+             Harness.check ("orientation CCW, scale " ^ name)
+               (orientation (q (0.0, 0.0), q (1.0, 0.0), q (0.0, 1.0)) = CounterClockwise);
+             Harness.check ("orientation CW, scale " ^ name)
+               (orientation (q (0.0, 0.0), q (0.0, 1.0), q (1.0, 0.0)) = Clockwise);
+             Harness.check ("orientation collinear, scale " ^ name)
+               (orientation (q (0.1, 0.3), q (0.2, 0.6), q (0.7, 2.1)) = Collinear);
+             Harness.checkBool ("X crossing, scale " ^ name)
+               (true, segmentsIntersect ((q (0.0, 0.0), q (2.0, 2.0)), (q (0.0, 2.0), q (2.0, 0.0))));
+             Harness.checkBool ("parallel apart, scale " ^ name)
+               (false, segmentsIntersect ((q (0.0, 0.0), q (1.0, 0.0)), (q (0.0, 0.5), q (1.0, 0.5))));
+             Harness.check ("crossing point, scale " ^ name)
+               (case segmentIntersection ((q (0.0, 0.0), q (2.0, 2.0)), (q (0.0, 2.0), q (2.0, 0.0))) of
+                  SOME r => approx (1.0, px r / s) andalso approx (1.0, py r / s)
+                | NONE => false)
+           end)
+        [("1e-6", 1E~6), ("1", 1.0), ("1e6", 1E6)]
     in
       ()
     end

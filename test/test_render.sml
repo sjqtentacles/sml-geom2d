@@ -26,6 +26,15 @@ struct
       val () = Harness.checkBool "contains interior points" (true, countChar (img, #"o") >= 1)
       val () = Harness.checkBool "empty input renders empty"
                  (true, renderHull { points = [], cols = 10, rows = 10 } = "")
+
+      val () = Harness.section "renderHull at small scale / non-finite"
+      val small = map (fn q => p (px q * 1E~10, py q * 1E~10)) pts
+      val () = Harness.checkBool "1e-10 scale renders the same picture"
+                 (true, renderHull { points = small, cols = 24, rows = 10 } = img)
+      val () = Harness.check "infinity raises NonFinite"
+                 ((ignore (renderHull { points = [p (1.0 / 0.0, 0.0), p (0.0, 0.0)],
+                                        cols = 5, rows = 3 }); false)
+                  handle NonFinite => true | _ => false)
     in
       ()
     end

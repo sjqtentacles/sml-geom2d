@@ -17,7 +17,7 @@ polygons), distinct from collision detection and response.
 
 ## Status
 
-- 74 assertions, green on MLton and Poly/ML.
+- 163 assertions, green on MLton and Poly/ML.
 - Basis-library + vendored `sml-glm` only; deterministic across compilers.
 - Vendors `sml-glm` (Layout B), so the repo builds standalone.
 
@@ -85,6 +85,7 @@ val pt : real * real -> point
 val px : point -> real
 val py : point -> real
 val eps : real
+exception NonFinite
 
 (* orientation primitive *)
 val cross : point * point * point -> real
@@ -124,7 +125,8 @@ val renderHull : { points : point list, cols : int, rows : int } -> string
   never need to `open Glm`. Polygons are vertex lists, implicitly closed.
 - **Orientation**: `cross (a,b,c)` is twice the signed area of the triangle
   `(b-a) x (c-a)` — positive for a counter-clockwise turn, negative clockwise,
-  zero collinear (within `eps`).
+  zero collinear. `orientation` reports `Collinear` when `cross` is within
+  rounding error of zero.
 - **`signedArea`** is the shoelace sum: positive when the vertices wind CCW.
   `area` is its absolute value; `centroid` is the area-weighted polygon
   centroid (falling back to the vertex average for a degenerate polygon, and
@@ -133,7 +135,9 @@ val renderHull : { points : point list, cols : int, rows : int } -> string
   counter-clockwise starting at the lexicographically smallest vertex
   (x then y), dropping collinear edge points. Fewer than three distinct points
   return the deduplicated input.
-- **`delaunay`** is Bowyer-Watson over a super-triangle; triangles are index
+- **`delaunay`** is Bowyer-Watson with a vertex at infinity in place of the
+  usual finite super-triangle, so the triangles always cover the convex hull.
+  Triangles are index
   triples into the input list, each triple sorted ascending and the list sorted
   lexicographically, so the result is **canonical** and identical on both
   compilers. `isDelaunay` checks the defining empty-circumcircle property.
@@ -141,10 +145,17 @@ val renderHull : { points : point list, cols : int, rows : int } -> string
   the Delaunay property are still well-defined.
 - **Clipping** is Sutherland-Hodgman: `clipHalfPlane (a,b)` keeps the side to
   the *left* of the directed line `a -> b`; `clipPolygon` clips a (possibly
-  non-convex) subject by a **convex, CCW** clip polygon.
-- **Reals** are compared through an explicit `eps` (`1e-9`), never `=` or
-  `Real.toString`. Combinatorial output (hull vertices, triangle indices,
-  clipped vertices) is exact.
+  non-convex) subject by a **convex, CCW** clip polygon. A vertex on the clip
+  line appears once, and a subject that only touches the line from outside
+  gives `[]`.
+- **Tolerances**: a predicate treats its result as zero when it is within the
+  rounding error of the coordinates it came from, so scaling the input does not
+  change the answer. A call too close to make in floating point is made in
+  exact integers, so it is the same on every compiler and processor. `eps` (`1e-9`) is only the relative slack at the ends of
+  the segments in `segmentIntersection`. Combinatorial output (hull vertices,
+  triangle indices, clipped vertices) is exact.
+- **`NonFinite`** is raised by the hull, Delaunay, clipping and rendering
+  functions when a coordinate is NaN or infinite.
 
 ## Build & test
 
