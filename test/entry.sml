@@ -8,6 +8,11 @@ fun runAllSuites () =
   ; DelaunayTests.run ()
   ; ClipTests.run ()
   ; RenderTests.run ()
+  ; ExactTests.run ()
+  ; QueryTests.run ()
+  ; TriangulationTests.run ()
+  ; PinTests.run ()
+  ; PropertyTests.run ()
   ; Harness.run () )
 
 fun main () =
