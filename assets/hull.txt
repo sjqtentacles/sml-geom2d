@@ -51,4 +51,27 @@ Delaunay triangulation (Bowyer-Watson, canonical index order):
   [7, 10, 11]  (5.0, 5.0) (4.0, 7.0) (8.0, 6.0)
   triangles = 16   empty-circumcircle property holds = true
 
+Polygon queries on the hull:
+  convex = true   counter-clockwise = true   simple = true
+  perimeter = 35.38   bounding box = (-2.0, 0.0) .. (10.0, 10.0)
+  winding number around (5.0, 5.0) = 1   distance from there to the boundary = 3.77
+
+Exact predicates (no tolerance):
+  orient2d (0,0) (1,1) (2,2)         = 0
+  orient2d (0,0) (1,1) (2,2 + 2^-51) = 1
+  inCircle (65,0) (0,65) (-65,0) (63,16)         = 0
+  inCircle (65,0) (0,65) (-65,0) (63,16 - 2^-49) = 1
+
+Segment hits:
+  (0,0)-(4,4) with (0,4)-(4,0): point (2.00, 2.00)
+  (0,0)-(4,0) with (1,0)-(6,0): overlap (1.00, 0.00) .. (4.00, 0.00)
+  (0,0)-(4,0) with (4,0)-(6,3): point (4.00, 0.00)
+  (0,0)-(4,0) with (5,0)-(6,0): no hit
+
+Fast exact Delaunay and the tools on its triangle list:
+  delaunayFast gives the same 16 triangles = true
+  isDelaunayTriangulation = true   with one triangle removed = false
+  edges = 27   of them on the hull = 6
+  circumcircle of [0, 1, 8]: centre (4.00, -2.00)  radius 4.47
+
 ===============================================================

@@ -6,11 +6,17 @@ $(SML_LIB)/basis/basis.mlb
 
 harness.sml
 support.sml
+gen.sml
 test_primitives.sml
 test_polygon.sml
 test_hull.sml
 test_delaunay.sml
 test_clip.sml
 test_render.sml
+test_exact.sml
+test_queries.sml
+test_triangulation.sml
+test_pins.sml
+test_properties.sml
 entry.sml
 main.sml
